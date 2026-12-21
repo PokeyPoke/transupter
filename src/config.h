@@ -47,14 +47,16 @@ struct LangPair {
 };
 
 static const LangPair LANGS[] = {
-    {'c', "Czech",      "cs", "Czech",      false},
-    {'v', "Vietnamese", "vi", "Vietnamese", false},
-    {'u', "Ukrainian",  "uk", "Ukrainian",  false},
-    {'r', "Russian",    "ru", "Russian",    false},
-    {'m', "Mandarin",   "zh", "Mandarin Chinese", false},
-    {'j', "Japanese",   "ja", "Japanese",   false},
-    {'k', "Korean",     "ko", "Korean",     false},
-    {'e', "Universal",  "",   "English",    true},
+    {'c', "Czech",      "cs", "Czech",          false},
+    {'v', "Vietnamese", "vi", "Vietnamese",      false},
+    {'u', "Ukrainian",  "uk", "Ukrainian",       false},
+    {'r', "Russian",    "ru", "Russian",         false},
+    {'m', "Mandarin",   "zh", "Mandarin Chinese",false},
+    {'j', "Japanese",   "ja", "Japanese",        false},
+    {'k', "Korean",     "ko", "Korean",          false},
+    {'f', "Flemish",    "nl", "Flemish Dutch",   false},
+    {'i', "Italian",   "it", "Italian",         false},
+    {'e', "Universal",  "",   "English",         true},
 };
 static const int LANGS_N = sizeof(LANGS)/sizeof(LANGS[0]);
 

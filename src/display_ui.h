@@ -25,6 +25,9 @@ namespace UI {
     void drawIdle(const char* langName, int cursorTile = -1);
     void drawRecording(uint32_t secs, uint32_t samples, const char* label = "???");
     void drawProcessing(const char* step);
+
+    // Like drawProcessing but uses small text — for settings/menu pages with many lines.
+    void drawSettingsPage(const char* title, const char* body);
     void drawResult(const String& source, const String& translation,
                     const char* footer = nullptr);
     void drawError(const String& msg);   // popup overlay, returns immediately
@@ -35,7 +38,7 @@ namespace UI {
     void drawHistoryEntry(const String& src, const String& dst,
                           const char* lang, const String& when,
                           int idx, int total);
-    void drawInfo(const String& ip, int rssi, int batt, uint32_t heap);
+    void drawInfo(const String& ip, int rssi, int batt, uint32_t heap, int espNowCh);
 
     // For text-entry on the device keyboard.
     void drawTextEntry(const char* title, const String& value, bool mask);

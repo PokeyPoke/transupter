@@ -1,0 +1,21 @@
+{
+  "name": "espeak-ng",
+  "version": "1.52.0",
+  "build": {
+    "srcFilter": [
+      "+<src/>",
+      "-<src/mbrowrap.c>"
+    ],
+    "flags": [
+      "-Isrc",
+      "-Iinclude",
+      "-DPLATFORM_POSIX=1",
+      "-DUSE_ASYNC=0",
+      "-DUSE_MBROLA=0",
+      "-DUSE_LIBSONIC=0",
+      "-DUSE_LIBPCAUDIO=0",
+      "-DUSE_SPEECHPLAYER=0",
+      "-DUSE_KLATT=1"
+    ]
+  }
+}

@@ -9,6 +9,7 @@
 #include <esp_system.h>
 #include <esp_log.h>
 #include <time.h>
+#include <vector>
 
 #include "config.h"
 #include "settings.h"
@@ -52,6 +53,14 @@ static bool sideStillHeldRec(uint32_t recordedSamples) {
     M5Cardputer.update();
     uint32_t sec = (millis() - g_recordStart) / 1000;
     UI::drawRecording(sec, recordedSamples, LANGS[g_langIdx].name);
+    return !M5Cardputer.BtnA.wasReleased();
+}
+
+// Side button in AI chat mode.
+static bool chatStillHeldRec(uint32_t recordedSamples) {
+    M5Cardputer.update();
+    uint32_t sec = (millis() - g_recordStart) / 1000;
+    UI::drawRecording(sec, recordedSamples, "AI Chat");
     return !M5Cardputer.BtnA.wasReleased();
 }
 
@@ -237,7 +246,7 @@ static String readLine(const char* title, bool mask) {
 // ── WiFi AP scanner + selector ────────────────────────────────────────────────
 
 static void drawApList(const String* ssids, const int* rssis,
-                       const bool* secure, int count, int sel) {
+                       const bool* secure, const bool* saved, int count, int sel) {
     auto& d = M5Cardputer.Display;
     const int ITEM_H = 15, LIST_Y = 18, W = d.width(), H = d.height();
     const int VISIBLE = (H - LIST_Y - 12) / ITEM_H;
@@ -254,44 +263,69 @@ static void drawApList(const String* ssids, const int* rssis,
     for (int i = first; i < first + VISIBLE && i < count; i++) {
         int y = LIST_Y + (i - first) * ITEM_H;
         bool isSel = (i == sel);
-        d.fillRect(0, y, W, ITEM_H, isSel ? COL_ACCENT : COL_BG);
-        d.setTextColor(isSel ? COL_BG : COL_FG, isSel ? COL_ACCENT : COL_BG);
+        uint32_t rowBg = isSel ? COL_ACCENT : COL_BG;
+        d.fillRect(0, y, W, ITEM_H, rowBg);
+        d.setTextColor(isSel ? COL_BG : COL_FG, rowBg);
         d.setCursor(4, y + 4);
         d.print(isSel ? ">" : " ");
-        String name = ssids[i].length() > 22 ? ssids[i].substring(0, 22) : ssids[i];
+        // Saved-network marker
+        if (saved[i]) {
+            d.setTextColor(isSel ? COL_BG : COL_OK, rowBg);
+            d.print("*");
+        } else {
+            d.print(" ");
+        }
+        d.setTextColor(isSel ? COL_BG : COL_FG, rowBg);
+        String name = ssids[i].length() > 20 ? ssids[i].substring(0, 20) : ssids[i];
         d.print(" "); d.print(name);
         // RSSI
         char rstr[8]; snprintf(rstr, sizeof(rstr), "%d", rssis[i]);
-        d.setTextColor(COL_DIM, isSel ? COL_ACCENT : COL_BG);
+        d.setTextColor(COL_DIM, rowBg);
         d.setCursor(W - 72, y + 4); d.print(rstr);
         // Security
-        d.setTextColor(secure[i] ? COL_WARN : COL_OK, isSel ? COL_ACCENT : COL_BG);
+        d.setTextColor(secure[i] ? COL_WARN : COL_OK, rowBg);
         d.setCursor(W - 30, y + 4); d.print(secure[i] ? "SEC" : "OPN");
     }
     d.setTextColor(COL_DIM, COL_BG);
-    d.setCursor(4, H - 10); d.print("scroll: ;/.");
+    d.setCursor(4, H - 10); d.print("scroll: ;/.  *=saved");
 }
 
 // Scan for APs and let user pick one + enter password.
 // Returns false if cancelled. On success saves to Settings and connects.
 static bool doWifiSelect() {
     UI::drawProcessing("Scanning networks...");
-    int n = WiFi.scanNetworks();
+
+    // ESP-NOW must be stopped and WiFi disconnected before scanning;
+    // otherwise the radio is busy and scanNetworks() returns 0 or -1.
+    EspNowHud::stop();
+    WiFi.disconnect(true);
+    delay(300);
+
+    int n = -1;
+    for (int attempt = 0; attempt < 3 && n <= 0; attempt++) {
+        if (attempt > 0) { UI::drawProcessing("Retrying scan..."); delay(500); }
+        n = WiFi.scanNetworks();
+    }
     if (n <= 0) { UI::drawProcessing("No networks found"); delay(1500); return false; }
 
     const int MAX_AP = 16;
     int count = min(n, MAX_AP);
-    String ssids[MAX_AP]; int rssis[MAX_AP]; bool secure[MAX_AP];
+    String ssids[MAX_AP]; int rssis[MAX_AP]; bool secure[MAX_AP]; bool saved[MAX_AP];
+    int savedCount = Settings::getSavedNetworkCount();
     for (int i = 0; i < count; i++) {
         ssids[i]  = WiFi.SSID(i);
         rssis[i]  = WiFi.RSSI(i);
         secure[i] = (WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
+        saved[i]  = false;
+        for (int j = 0; j < savedCount; j++) {
+            if (Settings::getSavedNetwork(j).ssid == ssids[i]) { saved[i] = true; break; }
+        }
     }
     WiFi.scanDelete();
 
     // Navigate list
     int sel = 0;
-    drawApList(ssids, rssis, secure, count, sel);
+    drawApList(ssids, rssis, secure, saved, count, sel);
     String chosen = "";
     while (true) {
         esp_task_wdt_reset();
@@ -302,34 +336,42 @@ static bool doWifiSelect() {
         auto s = M5Cardputer.Keyboard.keysState();
         if (s.del) return false;
         for (char k : s.word) {
-            if (k == ';' || k == ',') { sel = (sel - 1 + count) % count; drawApList(ssids, rssis, secure, count, sel); }
-            if (k == '.' || k == '/') { sel = (sel + 1) % count;         drawApList(ssids, rssis, secure, count, sel); }
+            if (k == ';' || k == ',') { sel = (sel - 1 + count) % count; drawApList(ssids, rssis, secure, saved, count, sel); }
+            if (k == '.' || k == '/') { sel = (sel + 1) % count;         drawApList(ssids, rssis, secure, saved, count, sel); }
         }
         if (s.enter) { chosen = ssids[sel]; break; }
         delay(20);
     }
 
-    // Password — visible by default; Opt key toggles masking
+    // Saved network: skip password entry, use stored credential.
     String pass = "";
-    bool showPass = true;
-    String title = "Pass: " + chosen;
-    UI::drawTextEntry(title.c_str(), pass, !showPass);
-    while (true) {
-        esp_task_wdt_reset();
-        M5Cardputer.update();
-        if (!M5Cardputer.Keyboard.isChange() || !M5Cardputer.Keyboard.isPressed()) {
-            delay(20); continue;
+    if (saved[sel]) {
+        for (int j = 0; j < savedCount; j++) {
+            auto c = Settings::getSavedNetwork(j);
+            if (c.ssid == chosen) { pass = c.pass; break; }
         }
-        auto s = M5Cardputer.Keyboard.keysState();
-        if (s.enter) break;
-        if (s.opt) { showPass = !showPass; }
-        if (s.del) { if (pass.length()) pass.remove(pass.length() - 1); else return false; }
-        for (char c : s.word) if (c >= 0x20 && pass.length() < 63) pass += c;
+        Settings::addSavedNetwork(chosen, pass);  // refresh (no-op if unchanged)
+    } else {
+        // New network — prompt for password.
+        bool showPass = true;
+        String title = "Pass: " + chosen;
         UI::drawTextEntry(title.c_str(), pass, !showPass);
-        delay(20);
+        while (true) {
+            esp_task_wdt_reset();
+            M5Cardputer.update();
+            if (!M5Cardputer.Keyboard.isChange() || !M5Cardputer.Keyboard.isPressed()) {
+                delay(20); continue;
+            }
+            auto s = M5Cardputer.Keyboard.keysState();
+            if (s.enter) break;
+            if (s.opt) { showPass = !showPass; }
+            if (s.del) { if (pass.length()) pass.remove(pass.length() - 1); else return false; }
+            for (char c : s.word) if (c >= 0x20 && pass.length() < 63) pass += c;
+            UI::drawTextEntry(title.c_str(), pass, !showPass);
+            delay(20);
+        }
+        Settings::addSavedNetwork(chosen, pass);
     }
-
-    Settings::setWifi(chosen, pass);
     UI::drawProcessing("Connecting WiFi...");
     WifiMgr::connect();
     if (WifiMgr::isConnected()) EspNowHud::begin();
@@ -591,32 +633,40 @@ static void doTranslate(uint8_t* wav, size_t len, bool toEnglish) {
     // background of the user's reading.
     UI::drawResult(stt.text, translatedText);
     EspNowHud::send(stt.text, translatedText);
+    if (!toEnglish) {
+        delay(25);  // gap after TRANSLATION triple-send before HUD_FOREIGN
+        EspNowHud::sendForeign(translatedText);
+    }
     History::append(pair.key, stt.text, translatedText);
 
-    // TTS — skipped in silent mode.
-    if (!Settings::getSilentMode()) {
-        ESP_LOGI("main", "TTS stream via OpenAI; textLen=%u dramFree=%u psFree=%u",
-                 (unsigned)translatedText.length(),
-                 (unsigned)ESP.getFreeHeap(),
-                 (unsigned)(psramFound() ? ESP.getFreePsram() : 0));
-        esp_task_wdt_reset();
-        size_t   cacheLen = 0;
-        uint8_t* cacheBuf = Api::getTtsScratch();
-        size_t   cacheCap = Api::getTtsScratchCap();
-        bool spoke = Audio::playTtsStream(Settings::getOpenAIKey(), translatedText,
-                                          cacheBuf, cacheCap, &cacheLen);
-        esp_task_wdt_reset();
-        if (spoke) {
-            if (cacheBuf && cacheLen > 0) {
-                g_lastTTS    = cacheBuf;
-                g_lastTTSLen = cacheLen;
+    // TTS — skipped in silent mode or when foreignTtsOnly and output is English.
+    bool skipTts = Settings::getSilentMode()
+                || (Settings::getForeignTtsOnly() && toEnglish);
+    if (!skipTts) {
+        {
+            ESP_LOGI("main", "TTS stream via OpenAI; textLen=%u dramFree=%u psFree=%u",
+                     (unsigned)translatedText.length(),
+                     (unsigned)ESP.getFreeHeap(),
+                     (unsigned)(psramFound() ? ESP.getFreePsram() : 0));
+            esp_task_wdt_reset();
+            size_t   cacheLen = 0;
+            uint8_t* cacheBuf = Api::getTtsScratch();
+            size_t   cacheCap = Api::getTtsScratchCap();
+            bool spoke = Audio::playTtsStream(Settings::getOpenAIKey(), translatedText,
+                                              cacheBuf, cacheCap, &cacheLen);
+            esp_task_wdt_reset();
+            if (spoke) {
+                if (cacheBuf && cacheLen > 0) {
+                    g_lastTTS    = cacheBuf;
+                    g_lastTTSLen = cacheLen;
+                } else {
+                    g_lastTTS    = nullptr;
+                    g_lastTTSLen = 0;
+                }
             } else {
-                g_lastTTS    = nullptr;
-                g_lastTTSLen = 0;
+                String foot = "(no audio) " + Audio::lastPlayInfo;
+                UI::drawResult(stt.text, translatedText, foot.c_str());
             }
-        } else {
-            String foot = "(no audio) " + Audio::lastPlayInfo;
-            UI::drawResult(stt.text, translatedText, foot.c_str());
         }
     }
 
@@ -670,8 +720,8 @@ static void doTranslateText(const String& text) {
     EspNowHud::send(text, tr.text);
     History::append(pair.key, text, tr.text);
 
-    // TTS
-    if (!Settings::getSilentMode()) {
+    // TTS — text input always produces English; skip if silent or foreignTtsOnly.
+    if (!Settings::getSilentMode() && !Settings::getForeignTtsOnly()) {
         esp_task_wdt_reset();
         size_t   cacheLen = 0;
         uint8_t* cacheBuf = Api::getTtsScratch();
@@ -710,11 +760,13 @@ static void doVolumeMenu() {
     auto redraw = []() {
         int  v      = Settings::getVolume();
         bool silent = Settings::getSilentMode();
-        char buf[64];
+        bool fto    = Settings::getForeignTtsOnly();
+        const char* ttsLabel = silent ? "OFF (HUD only)" : (fto ? "Foreign only" : "Both");
+        char buf[160];
         snprintf(buf, sizeof buf,
-                 "Vol: %d/%d  ;=dn .=up\nAudio: %s  ENT=toggle\nDEL=back",
-                 v, VOLUME_MAX, silent ? "OFF (HUD only)" : "ON");
-        UI::drawProcessing(buf);
+                 "Vol: %d/%d   ;=dn .=up\nAudio: %s   ENT=toggle\nTTS: %s   F=toggle\nDEL=back",
+                 v, VOLUME_MAX, silent ? "OFF" : "ON", ttsLabel);
+        UI::drawSettingsPage("Audio", buf);
     };
     redraw();
     while (true) {
@@ -733,31 +785,91 @@ static void doVolumeMenu() {
         for (char k : s.word) {
             if (k == '.' || k == '/') { Settings::setVolume(Settings::getVolume() + 1); redraw(); }
             if (k == ';' || k == ',') { Settings::setVolume(Settings::getVolume() - 1); redraw(); }
+            if (k == 'f' || k == 'F') { Settings::setForeignTtsOnly(!Settings::getForeignTtsOnly()); redraw(); }
         }
         delay(20);
     }
 }
 
 static void doAiChat() {
-    String question = readLine("Ask anything:", false);
-    if (!question.length()) return;
-    if (!WifiMgr::isConnected()) {
-        UI::drawProcessing("Reconnecting WiFi...");
-        if (!WifiMgr::connect(8000)) { showError("No WiFi"); return; }
-    }
-    UI::drawProcessing("Thinking...");
-    esp_task_wdt_reset();
-    auto r = Api::chatGroq(Settings::getGroqKey(), question);
-    esp_task_wdt_reset();
-    if (!r.ok) { showError(r.error.length() ? r.error : "Chat failed"); return; }
-    UI::drawChatResponse(question, r.text);
-    while (true) {
-        M5Cardputer.update();
-        if (M5Cardputer.Keyboard.isChange() && M5Cardputer.Keyboard.isPressed()) break;
-        if (M5Cardputer.BtnA.wasPressed()) break;
-        delay(20);
+    using Msg = Api::ChatMessage;
+    std::vector<Msg> history;
+
+    auto redraw = [&]() {
+        if (history.size() >= 2) {
+            UI::drawChatResponse(history[history.size() - 2].content,
+                                 history[history.size() - 1].content);
+        } else {
+            UI::drawChatResponse("", "Ready — BtnA=voice  type=ask  DEL=exit");
+        }
+    };
+
+    auto sendQuestion = [&](const String& question) {
+        if (!WifiMgr::isConnected()) {
+            UI::drawProcessing("Reconnecting WiFi...");
+            if (!WifiMgr::connect(8000)) { showError("No WiFi"); redraw(); return; }
+        }
+        history.push_back({"user", question});
+        while (history.size() > 10) history.erase(history.begin());
+        UI::drawProcessing("Thinking...");
         esp_task_wdt_reset();
+        auto r = Api::chatGroq(Settings::getGroqKey(), history);
+        esp_task_wdt_reset();
+        if (!r.ok) {
+            history.pop_back();
+            showError(r.error.length() ? r.error : "Chat failed");
+        } else {
+            history.push_back({"assistant", r.text});
+        }
+        redraw();
+    };
+
+    redraw();
+
+    while (true) {
+        esp_task_wdt_reset();
+        M5Cardputer.update();
+
+        if (M5Cardputer.BtnA.wasPressed()) {
+            Api::closeGroqClient();
+            Api::closeOpenAIClient();
+            stageBeep(660);
+            g_recordStart = millis();
+            UI::drawRecording(0, 0, "AI Chat");
+            uint8_t* wav = nullptr;
+            size_t   len = 0;
+            uint32_t samples = 0;
+            auto rs = Audio::record(chatStillHeldRec, &wav, &len, &samples);
+            g_recordStart = 0;
+            if (rs != Audio::REC_OK) {
+                if (wav) free(wav);
+                if (rs != Audio::REC_TOO_SHORT) showError("Record failed");
+                redraw();
+                continue;
+            }
+            stageBeep(770);
+            UI::drawProcessing("Transcribing...");
+            esp_task_wdt_reset();
+            auto stt = Api::sttGroq(Settings::getGroqKey(), wav, len, false, "");
+            free(wav);
+            esp_task_wdt_reset();
+            if (!stt.ok) { showError(stt.error.length() ? stt.error : "STT failed"); redraw(); continue; }
+            sendQuestion(stt.text);
+            continue;
+        }
+
+        if (M5Cardputer.Keyboard.isChange() && M5Cardputer.Keyboard.isPressed()) {
+            auto s = M5Cardputer.Keyboard.keysState();
+            if (s.del) break;
+            String question = readLine("Ask:", false);
+            if (question.length()) sendQuestion(question);
+            else redraw();
+            continue;
+        }
+
+        delay(20);
     }
+
     UI::drawIdle(LANGS[g_langIdx].name, g_tileIdx);
 }
 
@@ -768,7 +880,7 @@ static void doUtilitiesMenu() {
         "History",
         "WiFi Setup",
         "API Keys",
-        "Audio / Vol",
+        "Audio",
         "Device Info",
         "Clear History",
     };
@@ -799,10 +911,25 @@ static void doUtilitiesMenu() {
                             UI::drawUtilMenu(items, n, sel); break;
                     case 5: doVolumeMenu(); UI::drawUtilMenu(items, n, sel); break;
                     case 6: doInfo(); UI::drawUtilMenu(items, n, sel); break;
-                    case 7: History::clear();
-                            UI::drawProcessing("History cleared");
-                            delay(800);
+                    case 7: {
+                            UI::drawProcessing("Clear all history?\nENT=yes  DEL=cancel");
+                            bool confirmed = false;
+                            while (true) {
+                                esp_task_wdt_reset();
+                                M5Cardputer.update();
+                                if (!M5Cardputer.Keyboard.isChange() || !M5Cardputer.Keyboard.isPressed()) { delay(20); continue; }
+                                auto cs = M5Cardputer.Keyboard.keysState();
+                                if (cs.del) break;
+                                if (cs.enter) { confirmed = true; break; }
+                                delay(20);
+                            }
+                            if (confirmed) {
+                                History::clear();
+                                UI::drawProcessing("History cleared");
+                                delay(800);
+                            }
                             UI::drawUtilMenu(items, n, sel); break;
+                            }
                 }
             }
         }
@@ -861,7 +988,8 @@ static void doInfo() {
     UI::drawInfo(WifiMgr::isConnected() ? WifiMgr::ip() : String("(offline)"),
                  WifiMgr::isConnected() ? WifiMgr::rssi() : 0,
                  M5Cardputer.Power.getBatteryLevel(),
-                 ESP.getFreeHeap());
+                 ESP.getFreeHeap(),
+                 WiFi.channel());
     while (true) {
         esp_task_wdt_reset();
         M5Cardputer.update();

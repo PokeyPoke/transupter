@@ -71,7 +71,11 @@ namespace Api {
     TTSResult ttsGroq(const String& key, const String& text);
 
     struct ChatResult { bool ok; String text; String error; };
+    struct ChatMessage { String role; String content; };  // role: "user" or "assistant"
 
-    // Chat completion via Groq (Llama 3.3 70B). General-purpose assistant.
+    // Chat completion via Groq (Llama 3.3 70B). Multi-turn: pass full history.
+    ChatResult chatGroq(const String& key, const std::vector<ChatMessage>& messages);
+
+    // Single-turn convenience wrapper.
     ChatResult chatGroq(const String& key, const String& message);
 }

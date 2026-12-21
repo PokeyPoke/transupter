@@ -6,7 +6,7 @@
 #define HUD_MAGIC    0xAC
 #define HUD_MAX_TEXT 219
 
-enum HudMsgType : uint8_t { HUD_TRANSCRIPT = 1, HUD_TRANSLATION = 2 };
+enum HudMsgType : uint8_t { HUD_TRANSCRIPT = 1, HUD_TRANSLATION = 2, HUD_FOREIGN = 3 };
 
 struct HudPacket {
     uint8_t magic;
@@ -40,6 +40,12 @@ void EspNowHud::begin() {
     Serial.printf("[espnow_hud] ready on channel %d\n", WiFi.channel());
 }
 
+void EspNowHud::stop() {
+    if (!s_ready) return;
+    esp_now_deinit();
+    s_ready = false;
+}
+
 static void sendPacket(HudMsgType type, const String& text) {
     if (!s_ready) return;
     HudPacket pkt = {};
@@ -62,7 +68,11 @@ void EspNowHud::sendHello() {
 
 void EspNowHud::send(const String& transcript, const String& translation) {
     sendPacket(HUD_TRANSCRIPT, transcript);
-    delay(75);  // give T-Display time to poll transcript before translation arrives (poll rate = 50 ms)
+    delay(15);  // give receivers time to poll transcript before translation arrives (poll rate = 10 ms)
     sendPacket(HUD_TRANSLATION, translation);
+}
+
+void EspNowHud::sendForeign(const String& text) {
+    sendPacket(HUD_FOREIGN, text);
 }
 

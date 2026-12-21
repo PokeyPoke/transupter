@@ -1,5 +1,6 @@
 #include "api.h"
 #include "config.h"
+#include <vector>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -563,7 +564,7 @@ Api::TranslateResult Api::translateGroq(const String& key, const String& text,
 
 // ---------- Groq chat completions (AI assistant) ----------
 
-Api::ChatResult Api::chatGroq(const String& key, const String& message) {
+Api::ChatResult Api::chatGroq(const String& key, const std::vector<ChatMessage>& messages) {
     ChatResult r{false, "", ""};
     if (!key.length()) { r.error = "No Groq key"; return r; }
 
@@ -576,9 +577,11 @@ Api::ChatResult Api::chatGroq(const String& key, const String& message) {
     JsonObject sysMsg  = msgs.add<JsonObject>();
     sysMsg["role"]    = "system";
     sysMsg["content"] = "You are a helpful assistant. Keep responses concise and suitable for a small screen.";
-    JsonObject userMsg = msgs.add<JsonObject>();
-    userMsg["role"]    = "user";
-    userMsg["content"] = message;
+    for (const auto& m : messages) {
+        JsonObject msg = msgs.add<JsonObject>();
+        msg["role"]    = m.role;
+        msg["content"] = m.content;
+    }
 
     String body;
     serializeJson(req, body);
@@ -616,6 +619,12 @@ Api::ChatResult Api::chatGroq(const String& key, const String& message) {
         if (attempt < HTTP_RETRIES) delay(400 * (attempt + 1));
     }
     return r;
+}
+
+Api::ChatResult Api::chatGroq(const String& key, const String& message) {
+    std::vector<ChatMessage> msgs;
+    msgs.push_back({"user", message});
+    return chatGroq(key, msgs);
 }
 
 // ---------- Groq PlayAI TTS (English only) ----------

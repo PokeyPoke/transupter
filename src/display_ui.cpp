@@ -77,13 +77,14 @@ void UI::drawIdle(const char* langName, int cursorTile) {
         {'c',"Czech",    "Czech"},    {'v',"Vietnamese","Vietnamese"},
         {'u',"Ukrainian","Ukrainian"},{'r',"Russian",   "Russian"},
         {'m',"Mandarin", "Mandarin"}, {'j',"Japanese",  "Japanese"},
-        {'k',"Korean",   "Korean"},   {'e',"English",   "Universal"},
+        {'k',"Korean",   "Korean"},   {'f',"Flemish",   "Flemish"},
+        {'i',"Italian",  "Italian"},  {'e',"English",   "Universal"},
     };
 
     d().fillScreen(COL_BG);
     drawStatusBar("Transupter");
 
-    const int TILE_W = 74, TILE_H = 24, GAP = 2;
+    const int TILE_W = 74, TILE_H = 22, GAP = 2;
     const int GRID_X = 0, GRID_Y = 16;
     const int PANEL_X = 153;
 
@@ -94,7 +95,7 @@ void UI::drawIdle(const char* langName, int cursorTile) {
     //   selected (current language): filled COL_ACCENT, black text
     //   cursor  (nav position):      COL_FG bright outline, dim text
     //   normal:                      COL_DIM outline, dim text
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < LANGS_N; i++) {
         int col = i % 2, row = i / 2;
         int tx = GRID_X + col * (TILE_W + GAP);
         int ty = GRID_Y + row * (TILE_H + GAP);
@@ -120,7 +121,7 @@ void UI::drawIdle(const char* langName, int cursorTile) {
         // Key shortcut hint (small, bottom of tile)
         d().setTextColor(hintCol, tileBg);
         char hint[2] = { TILES[i].key, 0 };
-        d().setCursor(tx + (TILE_W - 6) / 2, ty + 14);
+        d().setCursor(tx + (TILE_W - 6) / 2, ty + 11);
         d().print(hint);
     }
 
@@ -169,6 +170,29 @@ void UI::drawProcessing(const char* step) {
     d().setTextColor(COL_ACCENT, COL_BG);
     d().print(step);
     d().setTextColor(COL_FG, COL_BG);
+}
+
+void UI::drawSettingsPage(const char* title, const char* body) {
+    d().fillScreen(COL_BG);
+    drawStatusBar(title);
+    d().setTextSize(1);
+    d().setTextColor(COL_FG, COL_BG);
+    int lh = d().fontHeight() + 3;
+    int y  = 20;
+    const char* p = body;
+    while (*p) {
+        const char* nl = strchr(p, '\n');
+        int len = nl ? (int)(nl - p) : (int)strlen(p);
+        char line[80];
+        int copy = len < 79 ? len : 79;
+        memcpy(line, p, copy);
+        line[copy] = '\0';
+        d().setCursor(6, y);
+        d().print(line);
+        y += lh;
+        if (!nl) break;
+        p = nl + 1;
+    }
 }
 
 // Word-aware text wrap that respects proportional fonts and UTF-8.
@@ -232,7 +256,7 @@ void UI::drawChatResponse(const String& question, const String& answer) {
     wrapPrint(6, ansY, W, answer, ansLines, COL_FG);
     d().setTextColor(COL_DIM, COL_BG);
     d().setCursor(4, d().height() - 10);
-    d().print("any key=back");
+    d().print("BtnA=voice  type=keyboard  DEL=exit");
     d().setTextColor(COL_FG, COL_BG);
 }
 
@@ -355,7 +379,7 @@ void UI::drawHistoryEntry(const String& src, const String& dst,
     d().setTextColor(COL_FG, COL_BG);
 }
 
-void UI::drawInfo(const String& ip, int rssi, int batt, uint32_t heap) {
+void UI::drawInfo(const String& ip, int rssi, int batt, uint32_t heap, int espNowCh) {
     d().fillScreen(COL_BG);
     drawStatusBar("Info");
     d().setTextSize(1);
@@ -367,6 +391,7 @@ void UI::drawInfo(const String& ip, int rssi, int batt, uint32_t heap) {
     d().setCursor(6, y); d().printf("Batt: %d %%", batt);               y += 12;
     d().setCursor(6, y); d().printf("Heap: %u", (unsigned)heap);        y += 12;
     d().setCursor(6, y); d().printf("PSRAM:%s", psramFound() ? "yes" : "no"); y += 12;
+    d().setCursor(6, y); d().printf("Ch:   %d", espNowCh);              y += 12;
     d().setTextColor(COL_DIM, COL_BG);
     d().setCursor(4, d().height() - 10);
     d().print("ESC=back");
